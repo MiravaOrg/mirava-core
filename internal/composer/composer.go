@@ -18,6 +18,9 @@ import (
 type Detail struct {
 	Versions      []string `json:"versions,omitempty"`
 	VersionsCount int      `json:"versions_count,omitempty"`
+	// Reference is the dist commit of the selected version. Mirrors often
+	// leave dist.shasum empty and still publish this.
+	Reference string `json:"reference,omitempty"`
 }
 
 func (Detail) detailType() core.MirrorType { return core.TypeComposer }
@@ -40,9 +43,10 @@ func (s *Service) envelope(mirror string) core.Envelope {
 func (s *Service) client() *http.Client { return s.cfg.Client() }
 
 type distInfo struct {
-	URL    string `json:"url"`
-	SHA256 string `json:"shasum"`
-	Type   string `json:"type"`
+	URL       string `json:"url"`
+	SHA256    string `json:"shasum"`
+	Type      string `json:"type"`
+	Reference string `json:"reference"`
 }
 
 type versionInfo struct {
@@ -264,6 +268,7 @@ func (s *Service) Package(ctx context.Context, mirror string, q core.PackageQuer
 	}
 	sort.Strings(all)
 
+	selected := latest
 	if q.Version != "" {
 		found := false
 		for _, v := range all {
@@ -275,12 +280,21 @@ func (s *Service) Package(ctx context.Context, mirror string, q core.PackageQuer
 		if !found {
 			return res, nil
 		}
+		selected = q.Version
+	}
+
+	ref := ""
+	for _, v := range versions {
+		if v.Version == selected {
+			ref = v.Dist.Reference
+			break
+		}
 	}
 
 	res.Found = true
-	res.Version = latest
+	res.Version = selected
 	res.FoundPath = u
-	res.Detail = Detail{Versions: all, VersionsCount: len(all)}
+	res.Detail = Detail{Versions: all, VersionsCount: len(all), Reference: ref}
 	return res, nil
 }
 

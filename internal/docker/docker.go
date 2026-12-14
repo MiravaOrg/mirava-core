@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -55,11 +56,37 @@ type token struct {
 	Expires  time.Time
 }
 
-// authorize performs a GET and, on 401 with a WWW-Authenticate challenge,
-// fetches a bearer token and retries once. Returns the response of the
-// successful request.
-func (s *Service) authorize(ctx context.Context, u string, accept string, headers http.Header) (*http.Response, error) {
-	req, err := httpx.NewRequest(ctx, http.MethodGet, u)
+// authorize performs a GET and, on a bearer challenge, fetches a token and
+// retries once. Docker Hub answers some networks with 403 and no challenge;
+// those requests are retried with an anonymous token from auth.docker.io.
+func (s *Service) authorize(ctx context.Context, rawURL string, accept string, headers http.Header) (*http.Response, error) {
+	resp, err := s.do(ctx, rawURL, accept, headers, "")
+	if err != nil {
+		return nil, err
+	}
+	hubDenied := resp.StatusCode == http.StatusForbidden && dockerHub(rawURL)
+	if resp.StatusCode != http.StatusUnauthorized && !hubDenied {
+		return resp, nil
+	}
+
+	challenge := resp.Header.Get("WWW-Authenticate")
+	_ = resp.Body.Close()
+	tokURL, ok := tokenURL(rawURL, resp.StatusCode, challenge)
+	if !ok {
+		return nil, &core.StatusError{URL: rawURL, StatusCode: resp.StatusCode}
+	}
+	bearer, err := s.bearer(ctx, tokURL)
+	if err != nil {
+		if hubDenied {
+			return nil, &core.StatusError{URL: rawURL, StatusCode: http.StatusForbidden}
+		}
+		return nil, err
+	}
+	return s.do(ctx, rawURL, accept, headers, bearer)
+}
+
+func (s *Service) do(ctx context.Context, rawURL, accept string, headers http.Header, bearer string) (*http.Response, error) {
+	req, err := httpx.NewRequest(ctx, http.MethodGet, rawURL)
 	if err != nil {
 		return nil, err
 	}
@@ -71,84 +98,106 @@ func (s *Service) authorize(ctx context.Context, u string, accept string, header
 			req.Header.Add(k, v)
 		}
 	}
-	client := s.client()
-	resp, err := client.Do(req)
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	resp, err := s.client().Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return nil, err
 	}
-	if resp.StatusCode != http.StatusUnauthorized {
-		return resp, nil
-	}
+	return resp, nil
+}
 
-	// Parse the WWW-Authenticate challenge.
-	challenge := resp.Header.Get("WWW-Authenticate")
-	_ = resp.Body.Close()
-	if challenge == "" || !strings.HasPrefix(challenge, "Bearer") {
-		return nil, &core.StatusError{URL: u, StatusCode: http.StatusUnauthorized}
+func (s *Service) bearer(ctx context.Context, tokURL string) (string, error) {
+	tresp, err := s.do(ctx, tokURL, "", nil, "")
+	if err != nil {
+		return "", err
 	}
-	realm, params := parseChallenge(challenge)
-	if realm == "" {
-		return nil, &core.StatusError{URL: u, StatusCode: http.StatusUnauthorized}
-	}
-
-	tokURL := realm + "?service=" + params["service"] + "&scope=" + params["scope"]
-	tokURL = strings.ReplaceAll(tokURL, " ", "+") // realm URLs may be joined with unescaped spaces
-	treq, terr := httpx.NewRequest(ctx, http.MethodGet, tokURL)
-	if terr != nil {
-		return nil, terr
-	}
-	tresp, terr2 := client.Do(treq)
-	if terr2 != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, terr2
-	}
-	tbody, terr3 := httpx.ReadAll(tresp)
-	if terr3 != nil {
-		return nil, terr3
+	tbody, err := httpx.ReadAll(tresp)
+	if err != nil {
+		return "", err
 	}
 	if tresp.StatusCode != http.StatusOK {
 		_ = tresp.Body.Close()
-		return nil, &core.StatusError{URL: tokURL, StatusCode: tresp.StatusCode}
+		return "", &core.StatusError{URL: tokURL, StatusCode: tresp.StatusCode}
 	}
 	var tok struct {
 		Token       string `json:"token"`
 		AccessToken string `json:"access_token"`
 	}
 	if err := json.Unmarshal(tbody, &tok); err != nil {
-		return nil, &core.ParseError{URL: tokURL, Kind: "json", Err: err}
+		return "", &core.ParseError{URL: tokURL, Kind: "json", Err: err}
 	}
-	bearer := tok.Token
-	if bearer == "" {
-		bearer = tok.AccessToken
+	if tok.Token != "" {
+		return tok.Token, nil
 	}
+	if tok.AccessToken == "" {
+		return "", &core.ParseError{URL: tokURL, Kind: "json", Err: fmt.Errorf("token response has no token")}
+	}
+	return tok.AccessToken, nil
+}
 
-	// Retry the original request with the token.
-	req2, err := httpx.NewRequest(ctx, http.MethodGet, u)
+// tokenURL is the bearer-token address for a registry response.
+// The second result is false when the response is not a challenge we can answer.
+func tokenURL(rawURL string, status int, challenge string) (string, bool) {
+	if status == http.StatusForbidden && dockerHub(rawURL) {
+		scope := repositoryScope(rawURL)
+		if scope == "" {
+			return "", false
+		}
+		return "https://auth.docker.io/token?service=registry.docker.io&scope=" + scope, true
+	}
+	if status != http.StatusUnauthorized || challenge == "" || !strings.HasPrefix(challenge, "Bearer") {
+		return "", false
+	}
+	realm, params := parseChallenge(challenge)
+	if realm == "" {
+		return "", false
+	}
+	if params["scope"] == "" {
+		params["scope"] = repositoryScope(rawURL)
+	}
+	u := realm + "?service=" + params["service"] + "&scope=" + params["scope"]
+	return strings.ReplaceAll(u, " ", "+"), true
+}
+
+func dockerHub(rawURL string) bool {
+	u, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, err
+		return false
 	}
-	if accept != "" {
-		req2.Header.Set("Accept", accept)
+	switch strings.ToLower(u.Hostname()) {
+	case "registry-1.docker.io", "registry.hub.docker.com", "index.docker.io":
+		return true
+	default:
+		return false
 	}
-	for k, vs := range headers {
-		for _, v := range vs {
-			req2.Header.Add(k, v)
+}
+
+// repositoryScope is repository:<name>:pull for a /v2/<name>/manifests|blobs|tags URL.
+func repositoryScope(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) < 4 || parts[0] != "v2" {
+		return ""
+	}
+	cut := 0
+	for i, p := range parts {
+		if p == "manifests" || p == "blobs" || p == "tags" {
+			cut = i
+			break
 		}
 	}
-	req2.Header.Set("Authorization", "Bearer "+bearer)
-	resp2, err := client.Do(req2)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, err
+	if cut < 2 {
+		return ""
 	}
-	return resp2, nil
+	return "repository:" + strings.Join(parts[1:cut], "/") + ":pull"
 }
 
 // parseChallenge extracts realm and params from a Bearer challenge.

@@ -7,6 +7,7 @@ package pacman
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"fmt"
@@ -166,16 +167,26 @@ func (s *Service) fetchDB(ctx context.Context, mirror, repo, arch string) ([]byt
 	if resp.StatusCode != http.StatusOK {
 		return nil, &core.StatusError{URL: u, StatusCode: resp.StatusCode}
 	}
-	gz, gerr := gzip.NewReader(resp.Body)
-	if gerr != nil {
-		return nil, &core.ParseError{URL: u, Kind: "gzip", Err: gerr}
+	body, berr := io.ReadAll(resp.Body)
+	if berr != nil {
+		return nil, &core.RequestError{URL: u, Err: berr}
 	}
-	defer func() { _ = gz.Close() }()
-	data, terr := io.ReadAll(gz)
-	if terr != nil {
-		return nil, &core.ParseError{URL: u, Kind: "tar", Err: terr}
+	// The database file is gzip. The HTTP client also unwraps a
+	// Content-Encoding: gzip layer, so a second gzip header means the
+	// file itself is still compressed.
+	if bytes.HasPrefix(body, []byte{0x1f, 0x8b}) {
+		gz, gerr := gzip.NewReader(bytes.NewReader(body))
+		if gerr != nil {
+			return nil, &core.ParseError{URL: u, Kind: "gzip", Err: gerr}
+		}
+		defer func() { _ = gz.Close() }()
+		data, terr := io.ReadAll(gz)
+		if terr != nil {
+			return nil, &core.ParseError{URL: u, Kind: "tar", Err: terr}
+		}
+		return data, nil
 	}
-	return data, nil
+	return body, nil
 }
 
 // Package scans the repo database for a package's desc entry.

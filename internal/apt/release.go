@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"net"
 	"sort"
 	"strings"
 	"sync"
@@ -32,6 +34,8 @@ func (s *Service) fetchRelease(ctx context.Context, mirror, suite string) (*rele
 	if err != nil {
 		return nil, err
 	}
+	var transport error
+	sawHTTP := false
 	for _, file := range []string{"InRelease", "Release"} {
 		u := base + "/" + file
 		req, rerr := httpx.NewRequest(ctx, "GET", u)
@@ -43,8 +47,10 @@ func (s *Service) fetchRelease(ctx context.Context, mirror, suite string) (*rele
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
+			transport = derr
 			continue
 		}
+		sawHTTP = true
 		if resp.StatusCode != 200 {
 			_ = resp.Body.Close()
 			continue
@@ -59,6 +65,9 @@ func (s *Service) fetchRelease(ctx context.Context, mirror, suite string) (*rele
 		}
 		meta.Suite = suite
 		return &meta, nil
+	}
+	if !sawHTTP && transport != nil {
+		return nil, transport
 	}
 	return nil, fmt.Errorf("no usable InRelease/Release for suite %q", suite)
 }
@@ -130,6 +139,8 @@ func (s *Service) discoverSuites(ctx context.Context, mirror string) ([]*release
 	}
 	results := make([]result, 0, len(hints))
 	var mu sync.Mutex
+	var transport error
+	httpMiss := 0
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 6)
 
@@ -141,21 +152,39 @@ func (s *Service) discoverSuites(ctx context.Context, mirror string) ([]*release
 			case sem <- struct{}{}:
 				defer func() { <-sem }()
 			case <-ctx.Done():
+				mu.Lock()
+				if transport == nil {
+					transport = ctx.Err()
+				}
+				mu.Unlock()
 				return
 			}
 			meta, err := s.fetchRelease(ctx, mirror, suite)
+			mu.Lock()
+			defer mu.Unlock()
 			if err != nil {
+				if isTransport(err) {
+					if transport == nil {
+						transport = err
+					}
+					return
+				}
+				httpMiss++
 				return
 			}
-			mu.Lock()
 			results = append(results, result{idx: i, meta: meta})
-			mu.Unlock()
 		}(i, suite)
 	}
 	wg.Wait()
 
 	if len(results) == 0 {
-		return nil, &core.RequestError{URL: mirror, Err: fmt.Errorf("no apt suite found (tried %v)", hints)}
+		// The mirror answered and none of the candidate suites is an apt
+		// archive. A connection failure is reported as itself; calling it
+		// "no suite" made timeouts look like a missing repository.
+		if httpMiss == 0 && transport != nil {
+			return nil, &core.RequestError{URL: mirror, Err: transport}
+		}
+		return nil, fmt.Errorf("%w: no apt suite found (tried %v)", core.ErrInvalidMirror, hints)
 	}
 
 	sort.Slice(results, func(a, b int) bool {
@@ -171,6 +200,17 @@ func (s *Service) discoverSuites(ctx context.Context, mirror string) ([]*release
 		metas[i] = r.meta
 	}
 	return metas, nil
+}
+
+func isTransport(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne)
 }
 
 // indexEntry describes one Packages index found in a release.

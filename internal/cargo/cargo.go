@@ -20,6 +20,9 @@ import (
 type Detail struct {
 	Versions      []string `json:"versions,omitempty"`
 	VersionsCount int      `json:"versions_count,omitempty"`
+	// CKSum is the sparse-index checksum of the selected version (the
+	// pinned version when one was requested, otherwise the latest).
+	CKSum string `json:"cksum,omitempty"`
 }
 
 func (Detail) detailType() core.MirrorType { return core.TypeCargo }
@@ -277,11 +280,15 @@ func (s *Service) Package(ctx context.Context, mirror string, q core.PackageQuer
 		return res, nil // only yanked versions.
 	}
 
+	chosen := latest
+	cksum := ""
 	if q.Version != "" {
 		found := false
 		for _, e := range entries {
 			if e.Vers == q.Version {
 				found = true
+				chosen = e.Vers
+				cksum = e.CKSum
 				break
 			}
 		}
@@ -289,12 +296,19 @@ func (s *Service) Package(ctx context.Context, mirror string, q core.PackageQuer
 			res.Found = false
 			return res, nil
 		}
+	} else {
+		for _, e := range entries {
+			if e.Vers == latest {
+				cksum = e.CKSum
+				break
+			}
+		}
 	}
 
 	res.Found = true
-	res.Version = latest
+	res.Version = chosen
 	res.FoundPath = u
-	res.Detail = Detail{Versions: all, VersionsCount: len(all)}
+	res.Detail = Detail{Versions: all, VersionsCount: len(all), CKSum: cksum}
 	return res, nil
 }
 

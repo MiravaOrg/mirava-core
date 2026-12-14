@@ -60,6 +60,14 @@ type (
 // &AptQueryOptions{...} as PackageQuery.Options when querying apt mirrors.
 type AptQueryOptions = apt.QueryOptions
 
+// CargoDetail is cargo's package payload, including the sparse-index cksum
+// of the selected version. It is an alias so other modules can read it.
+type CargoDetail = cargo.Detail
+
+// ComposerDetail is composer's package payload, including the dist commit
+// of the selected version.
+type ComposerDetail = composer.Detail
+
 // Version is the latest tagged release of mirava-core. Consumers display it
 // (e.g. a CLI version banner); keep in sync with the git tag.
 const Version = "0.4.6"

@@ -112,6 +112,18 @@ func TestCargoPackage(t *testing.T) {
 	if err != nil || !res.Found || res.Version != "1.0.200" {
 		t.Fatalf("res=%+v err=%v", res, err)
 	}
+	detail, ok := res.Detail.(cargo.Detail)
+	if !ok || detail.CKSum != "x" {
+		t.Fatalf("detail=%#v", res.Detail)
+	}
+	pinned, err := s.Package(context.Background(), srv.URL, core.PackageQuery{Name: "serde", Version: "1.0.199"})
+	if err != nil || !pinned.Found || pinned.Version != "1.0.199" {
+		t.Fatalf("pinned=%+v err=%v", pinned, err)
+	}
+	pinnedDetail, ok := pinned.Detail.(cargo.Detail)
+	if !ok || pinnedDetail.CKSum != "y" {
+		t.Fatalf("pinned detail=%#v", pinned.Detail)
+	}
 
 	dl, err := s.Resolve(context.Background(), srv.URL, core.PackageQuery{Name: "serde"})
 	if err != nil || dl.URL == "" || !strings.Contains(dl.URL, "serde") {

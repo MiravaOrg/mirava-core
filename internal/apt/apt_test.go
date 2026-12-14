@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -320,5 +321,17 @@ func TestJSONResultShape(t *testing.T) {
 	}
 	if !strings.Contains(string(data), `"found":true`) {
 		t.Fatalf("json = %s", data)
+	}
+}
+
+func TestMissingSuiteIsInvalidMirror(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	svc := New(core.Config{}, WithDistro(DistroUbuntu))
+	_, err := svc.Package(context.Background(), srv.URL, core.PackageQuery{Name: "curl"})
+	if !errors.Is(err, core.ErrInvalidMirror) {
+		t.Fatalf("err = %v", err)
 	}
 }

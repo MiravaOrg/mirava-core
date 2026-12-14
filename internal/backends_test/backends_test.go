@@ -213,6 +213,27 @@ func TestDockerStatusAndPackage(t *testing.T) {
 	}
 }
 
+func TestDockerPackageSplitsTag(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Path
+		if strings.HasSuffix(r.URL.Path, "/tags/list") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"name": "library/nginx", "tags": []string{"latest", "1.27"}})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	pkg, err := docker.New(cfg()).Package(context.Background(), srv.URL+"/v2", core.PackageQuery{Name: "nginx:latest"})
+	if err != nil || !pkg.Found || pkg.Version != "latest" {
+		t.Fatalf("pkg=%+v err=%v path=%s", pkg, err, got)
+	}
+	if got != "/v2/library/nginx/tags/list" {
+		t.Fatalf("path %s", got)
+	}
+}
+
 func TestDockerResolveWithToken(t *testing.T) {
 	tokenIssued := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

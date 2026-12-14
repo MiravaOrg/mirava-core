@@ -386,6 +386,12 @@ func (s *Service) Resolve(ctx context.Context, mirror string, q core.PackageQuer
 
 	res.URL = url
 	res.Filename = filename
+	for _, e := range entries {
+		if e.Vers == latest {
+			res.SHA256 = e.CKSum
+			break
+		}
+	}
 	res.Envelope.OK = true
 	return res, nil
 }
@@ -462,4 +468,10 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// Verify downloads the resolved package file and checks it against the digest
+// the registry metadata publishes for it.
+func (s *Service) Verify(ctx context.Context, mirror string, q core.PackageQuery) (core.VerifyResult, error) {
+	return core.VerifyResolved(ctx, s.client(), s.Resolve, mirror, q)
 }

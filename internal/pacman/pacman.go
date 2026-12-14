@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +26,10 @@ import (
 type Detail struct {
 	Repository string `json:"repository"`
 	Arch       string `json:"arch"`
+	// SHA256 and Size are the package file's digest and size from the
+	// database's desc entry (%SHA256SUM%, %CSIZE%).
+	SHA256 string `json:"sha256,omitempty"`
+	Size   int64  `json:"size,omitempty"`
 }
 
 func (Detail) detailType() core.MirrorType { return core.TypePacman }
@@ -223,6 +228,8 @@ func (s *Service) Package(ctx context.Context, mirror string, q core.PackageQuer
 	tr := tar.NewReader(strings.NewReader(string(data))) //nolint:all // data is plain bytes
 	version := ""
 	filename := ""
+	sha256sum := ""
+	var csize int64
 	for {
 		hdr, terr := tr.Next()
 		if terr == io.EOF {
@@ -236,17 +243,11 @@ func (s *Service) Package(ctx context.Context, mirror string, q core.PackageQuer
 			// desc's %FILENAME% line gives the package file name.
 			raw, rerr := io.ReadAll(tr)
 			if rerr == nil {
-				for _, line := range strings.Split(string(raw), "\n") {
-					if strings.TrimSpace(line) == "%FILENAME%" {
-						continue
-					}
-					if strings.HasPrefix(line, "%") {
-						break
-					}
-					if line != "" && filename == "" {
-						filename = strings.TrimSpace(line)
-						break
-					}
+				fields := parseDesc(string(raw))
+				filename = fields["FILENAME"]
+				sha256sum = fields["SHA256SUM"]
+				if n, perr := strconv.ParseInt(fields["CSIZE"], 10, 64); perr == nil {
+					csize = n
 				}
 			}
 			break
@@ -259,8 +260,27 @@ func (s *Service) Package(ctx context.Context, mirror string, q core.PackageQuer
 	res.Found = true
 	res.Version = version
 	res.FoundPath = mirror + "/" + repo + "/os/" + arch + "/" + repo + ".db"
-	res.Detail = Detail{Repository: repo, Arch: arch}
+	res.Detail = Detail{Repository: repo, Arch: arch, SHA256: sha256sum, Size: csize}
+	_ = filename
 	return res, nil
+}
+
+// parseDesc reads a pacman desc file: "%NAME%" headers, each followed by its
+// value on the next line. Multi-line values keep only their first line.
+func parseDesc(desc string) map[string]string {
+	out := map[string]string{}
+	lines := strings.Split(desc, "\n")
+	for i := 0; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
+		if len(line) < 3 || line[0] != '%' || line[len(line)-1] != '%' {
+			continue
+		}
+		key := line[1 : len(line)-1]
+		if i+1 < len(lines) {
+			out[key] = strings.TrimSpace(lines[i+1])
+		}
+	}
+	return out
 }
 
 // Resolve returns the direct .pkg.tar.zst URL.
@@ -330,6 +350,16 @@ func (s *Service) Resolve(ctx context.Context, mirror string, q core.PackageQuer
 	}
 	res.URL = u
 	res.Filename = m
+	if d, ok := pr.Detail.(Detail); ok {
+		res.SHA256 = d.SHA256
+		res.Size = d.Size
+	}
 	res.Envelope.OK = true
 	return res, nil
+}
+
+// Verify downloads the resolved package file and checks it against the digest
+// the registry metadata publishes for it.
+func (s *Service) Verify(ctx context.Context, mirror string, q core.PackageQuery) (core.VerifyResult, error) {
+	return core.VerifyResolved(ctx, s.client(), s.Resolve, mirror, q)
 }

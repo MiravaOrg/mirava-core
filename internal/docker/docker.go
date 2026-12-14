@@ -251,7 +251,7 @@ type imageManifest struct {
 // fetchManifest GETs a tag or digest manifest, following the index →
 // platform-manifest chain when needed.
 func (s *Service) fetchManifest(ctx context.Context, registry, image, ref string) (*imageManifest, string, error) {
-	u, err := httpx.JoinURL(registry, "v2", image, "manifests", ref)
+	u, err := joinV2(registry, image, "manifests", ref)
 	if err != nil {
 		return nil, "", err
 	}
@@ -293,7 +293,7 @@ func (s *Service) fetchManifest(ctx context.Context, registry, image, ref string
 }
 
 func (s *Service) fetchDigestManifest(ctx context.Context, registry, image, ref string) (*imageManifest, string, error) {
-	u, err := httpx.JoinURL(registry, "v2", image, "manifests", ref)
+	u, err := joinV2(registry, image, "manifests", ref)
 	if err != nil {
 		return nil, "", err
 	}
@@ -319,6 +319,54 @@ func (s *Service) fetchDigestManifest(ctx context.Context, registry, image, ref 
 	return &im, digest, nil
 }
 
+// joinV2 joins paths under the registry /v2 root. A mirror address that
+// already ends in /v2 is used as that root.
+func joinV2(mirror string, elem ...string) (string, error) {
+	base := strings.TrimRight(strings.TrimSpace(mirror), "/")
+	if !strings.HasSuffix(strings.ToLower(base), "/v2") {
+		joined, err := httpx.JoinURL(base, "v2")
+		if err != nil {
+			return "", err
+		}
+		base = joined
+	}
+	if len(elem) == 0 {
+		return base + "/", nil
+	}
+	return httpx.JoinURL(base, elem...)
+}
+
+// splitImageRef separates an image reference from its tag. "nginx:latest"
+// is the image nginx and the tag latest. A version argument wins over a tag
+// written into the name. Digests stay attached with @.
+func splitImageRef(name, version string) (string, string) {
+	name = strings.TrimSpace(name)
+	version = strings.TrimSpace(version)
+	if at := strings.LastIndex(name, "@"); at >= 0 {
+		if version == "" {
+			version = name[at+1:]
+		}
+		name = name[:at]
+		return name, version
+	}
+	slash := strings.LastIndex(name, "/")
+	tail := name
+	if slash >= 0 {
+		tail = name[slash+1:]
+	}
+	if c := strings.Index(tail, ":"); c >= 0 {
+		if version == "" {
+			version = tail[c+1:]
+		}
+		if slash >= 0 {
+			name = name[:slash+1+c]
+		} else {
+			name = tail[:c]
+		}
+	}
+	return name, version
+}
+
 // normalizeImage adds library/ for official images without a namespace.
 func normalizeImage(image string) string {
 	if !strings.Contains(image, "/") {
@@ -331,9 +379,8 @@ func normalizeImage(image string) string {
 func (s *Service) Status(ctx context.Context, mirror string) (core.StatusResult, error) {
 	res := core.StatusResult{Envelope: s.envelope(mirror), TestedPaths: []string{}}
 
-	v2, err := httpx.JoinURL(mirror, "v2")
+	v2, err := joinV2(mirror)
 	if err == nil {
-		v2 += "/" // canonical registry path
 		res.TestedPaths = append(res.TestedPaths, v2)
 		req, rerr := httpx.NewRequest(ctx, http.MethodGet, v2)
 		if rerr == nil {
@@ -368,11 +415,15 @@ func (s *Service) Status(ctx context.Context, mirror string) (core.StatusResult,
 func (s *Service) Speed(ctx context.Context, mirror string, o core.SpeedOptions) (core.SpeedResult, error) {
 	res := core.SpeedResult{Envelope: s.envelope(mirror)}
 
-	image := normalizeImage(o.Package)
-	if o.Package == "" {
+	imageName, tag := splitImageRef(o.Package, "")
+	image := normalizeImage(imageName)
+	if strings.TrimSpace(o.Package) == "" {
 		image = "library/ubuntu"
+		tag = "latest"
 	}
-	tag := "latest"
+	if tag == "" {
+		tag = "latest"
+	}
 
 	manifest, _, err := s.fetchManifest(ctx, mirror, image, tag)
 	if err != nil {
@@ -381,7 +432,7 @@ func (s *Service) Speed(ctx context.Context, mirror string, o core.SpeedOptions)
 	if len(manifest.Layers) == 0 {
 		return res, &core.RequestError{URL: mirror, Err: fmt.Errorf("no layers found in manifest")}
 	}
-	blobURL, err := httpx.JoinURL(mirror, "v2", image, "blobs", manifest.Layers[0].Digest)
+	blobURL, err := joinV2(mirror, image, "blobs", manifest.Layers[0].Digest)
 	if err != nil {
 		return res, err
 	}
@@ -419,12 +470,14 @@ func (s *Service) Speed(ctx context.Context, mirror string, o core.SpeedOptions)
 // Package lists tags for an image.
 func (s *Service) Package(ctx context.Context, mirror string, q core.PackageQuery) (core.PackageResult, error) {
 	res := core.PackageResult{Envelope: s.envelope(mirror), Name: q.Name}
-	image := normalizeImage(strings.TrimSpace(q.Name))
-	if image == "" {
+	imageName, tag := splitImageRef(q.Name, q.Version)
+	if imageName == "" {
 		return res, &core.ValidationError{Field: "name", Message: "image name is required"}
 	}
+	image := normalizeImage(imageName)
+	q.Version = tag
 
-	tagsURL, err := httpx.JoinURL(mirror, "v2", image, "tags", "list")
+	tagsURL, err := joinV2(mirror, image, "tags", "list")
 	if err != nil {
 		return res, &core.ValidationError{Field: "mirror", Message: err.Error()}
 	}
@@ -484,11 +537,11 @@ func (s *Service) Package(ctx context.Context, mirror string, q core.PackageQuer
 // to fetch it.
 func (s *Service) Resolve(ctx context.Context, mirror string, q core.PackageQuery) (core.DownloadResult, error) {
 	res := core.DownloadResult{Envelope: s.envelope(mirror), Kind: "blob"}
-	image := normalizeImage(strings.TrimSpace(q.Name))
-	if image == "" {
+	imageName, tag := splitImageRef(q.Name, q.Version)
+	if imageName == "" {
 		return res, &core.ValidationError{Field: "name", Message: "image name is required"}
 	}
-	tag := q.Version
+	image := normalizeImage(imageName)
 	if tag == "" {
 		tag = "latest"
 	}
@@ -514,7 +567,7 @@ func (s *Service) Resolve(ctx context.Context, mirror string, q core.PackageQuer
 		return res, fmt.Errorf("%w: manifest has no blobs for %q", core.ErrNotFound, image)
 	}
 
-	blobURL, err := httpx.JoinURL(mirror, "v2", image, "blobs", ref)
+	blobURL, err := joinV2(mirror, image, "blobs", ref)
 	if err != nil {
 		return res, err
 	}
@@ -534,11 +587,10 @@ func (s *Service) Resolve(ctx context.Context, mirror string, q core.PackageQuer
 
 // blobToken obtains a pull token for the image scope, if challenged.
 func (s *Service) blobToken(ctx context.Context, registry, image string) (string, bool) {
-	v2, err := httpx.JoinURL(registry, "v2")
+	v2, err := joinV2(registry)
 	if err != nil {
 		return "", false
 	}
-	v2 += "/"
 	req, rerr := httpx.NewRequest(ctx, http.MethodGet, v2)
 	if rerr != nil {
 		return "", false
@@ -597,4 +649,10 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// Verify downloads the resolved package file and checks it against the digest
+// the registry metadata publishes for it.
+func (s *Service) Verify(ctx context.Context, mirror string, q core.PackageQuery) (core.VerifyResult, error) {
+	return core.VerifyResolved(ctx, s.client(), s.Resolve, mirror, q)
 }

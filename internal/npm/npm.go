@@ -244,6 +244,9 @@ type registryDoc struct {
 		Dist struct {
 			Tarball string `json:"tarball"`
 			Shasum  string `json:"shasum"`
+			// Integrity is a subresource-integrity string such as
+			// "sha512-<base64>"; absent on very old packages.
+			Integrity string `json:"integrity"`
 		} `json:"dist"`
 	} `json:"versions"`
 }
@@ -326,6 +329,9 @@ func (s *Service) Resolve(ctx context.Context, mirror string, q core.PackageQuer
 	}
 	res.URL = v.Dist.Tarball
 	res.SHA256 = v.Dist.Shasum
+	if algo, sum, ok := core.ParseDigest(v.Dist.Integrity); ok {
+		res.Digest = algo + ":" + sum
+	}
 	res.Filename = tarballName(q.Name, version)
 	res.Envelope.OK = true
 	return res, nil
@@ -341,4 +347,10 @@ func tarballName(name, version string) string {
 		}
 	}
 	return base + "-" + version + ".tgz"
+}
+
+// Verify downloads the resolved package file and checks it against the digest
+// the registry metadata publishes for it.
+func (s *Service) Verify(ctx context.Context, mirror string, q core.PackageQuery) (core.VerifyResult, error) {
+	return core.VerifyResolved(ctx, s.client(), s.Resolve, mirror, q)
 }

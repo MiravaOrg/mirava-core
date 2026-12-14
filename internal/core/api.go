@@ -48,6 +48,11 @@ type Prober interface {
 	// Resolve returns a direct download URL for the package, issuing any
 	// intermediate requests required (index lookups, registry tokens).
 	Resolve(ctx context.Context, mirror string, q PackageQuery) (DownloadResult, error)
+	// Verify downloads the package file and checks it against the digest the
+	// ecosystem publishes for it (SHA-1, SHA-256, SHA-512 or the Go h1 hash).
+	// A file without a published digest, or over DefaultVerifyMaxBytes, is
+	// reported as skipped rather than as a failure.
+	Verify(ctx context.Context, mirror string, q PackageQuery) (VerifyResult, error)
 }
 
 // PackageQuery names what to look up. Options carries an ecosystem-specific
@@ -168,12 +173,16 @@ type PackageResult struct {
 // fetch it. Some ecosystems (Docker) require headers on the blob request.
 type DownloadResult struct {
 	Envelope
-	URL      string            `json:"url"`
-	Headers  map[string]string `json:"headers,omitempty"`
-	Size     int64             `json:"size,omitempty"`
-	SHA256   string            `json:"sha256,omitempty"`
-	Kind     string            `json:"kind,omitempty"` // blob, tarball, archive, ...
-	Filename string            `json:"filename,omitempty"`
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Size    int64             `json:"size,omitempty"`
+	SHA256  string            `json:"sha256,omitempty"`
+	// Digest is the strongest digest the ecosystem publishes, as
+	// "<algo>:<hex>" (sha1, sha256 or sha512). SHA256 keeps whatever the
+	// metadata carried, which for npm and composer is a SHA-1.
+	Digest   string `json:"digest,omitempty"`
+	Kind     string `json:"kind,omitempty"` // blob, tarball, archive, ...
+	Filename string `json:"filename,omitempty"`
 }
 
 // SpeedRating maps MB/s to a coarse label.

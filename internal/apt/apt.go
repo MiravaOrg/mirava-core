@@ -320,3 +320,9 @@ func parseQueryOptions(raw any) (*QueryOptions, error) {
 		return nil, &core.ValidationError{Field: "options", Message: "expected *apt.QueryOptions"}
 	}
 }
+
+// Verify downloads the resolved package file and checks it against the digest
+// the registry metadata publishes for it.
+func (s *Service) Verify(ctx context.Context, mirror string, q core.PackageQuery) (core.VerifyResult, error) {
+	return core.VerifyResolved(ctx, s.client(), s.Resolve, mirror, q)
+}

@@ -307,3 +307,97 @@ func nonEmptyLines(s string) []string {
 	}
 	return out
 }
+
+// DefaultSumDB is the checksum database Verify asks for the published hash.
+const DefaultSumDB = "https://sum.golang.org"
+
+// Verify downloads the module zip from the proxy, computes its go.sum "h1:"
+// hash, and compares it with the hash the Go checksum database records for
+// that module version. The zip is fetched from the mirror under test; the
+// expected hash comes from the sumdb, never from the mirror.
+func (s *Service) Verify(ctx context.Context, mirror string, q core.PackageQuery) (core.VerifyResult, error) {
+	res := core.VerifyResult{Envelope: s.envelope(mirror), Name: q.Name, Version: q.Version, Algorithm: core.AlgoH1}
+	zipQ := core.PackageQuery{Name: q.Name, Version: q.Version}
+	dl, err := s.Resolve(ctx, mirror, zipQ)
+	if err != nil {
+		return res, err
+	}
+	res.URL = dl.URL
+	res.Version = strings.TrimSuffix(dl.Filename, ".zip")
+
+	started := time.Now()
+	body, tooLarge, err := core.Fetch(ctx, s.client(), dl, core.DefaultVerifyMaxBytes)
+	res.Envelope.Latency = core.Duration(time.Since(started))
+	if err != nil {
+		return res, err
+	}
+	if tooLarge {
+		res.Message = "module zip is larger than the verification limit; skipped"
+		return res, nil
+	}
+	res.Bytes = int64(len(body))
+	actual, err := hash1(body)
+	if err != nil {
+		return res, &core.ParseError{URL: dl.URL, Kind: "zip", Err: err}
+	}
+	res.Actual = actual
+
+	expected, err := s.sumdbHash(ctx, q.Name, res.Version)
+	if err != nil {
+		res.Message = "could not read the expected hash from the checksum database: " + err.Error()
+		return res, nil
+	}
+	res.Expected = expected
+	if actual == expected {
+		res.Verified = true
+		res.Envelope.OK = true
+		return res, nil
+	}
+	res.Mismatch = true
+	res.Message = "h1 mismatch: the mirror serves a module zip that differs from the checksum database"
+	return res, nil
+}
+
+// sumdbHash looks module@version up in the checksum database and returns the
+// recorded zip hash (the line without a /go.mod suffix).
+func (s *Service) sumdbHash(ctx context.Context, module, version string) (string, error) {
+	u := DefaultSumDB + "/lookup/" + escapeModule(module) + "@" + version
+	req, err := httpx.NewRequest(ctx, http.MethodGet, u)
+	if err != nil {
+		return "", err
+	}
+	resp, err := s.client().Do(req)
+	if err != nil {
+		return "", err
+	}
+	body, err := httpx.ReadAll(resp)
+	_ = resp.Body.Close()
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("HTTP %d from %s", resp.StatusCode, u)
+	}
+	prefix := module + " " + version + " "
+	for _, line := range strings.Split(string(body), "\n") {
+		if strings.HasPrefix(line, prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(line, prefix)), nil
+		}
+	}
+	return "", fmt.Errorf("no record for %s@%s", module, version)
+}
+
+// escapeModule applies the module proxy case encoding: an upper-case letter
+// becomes "!" plus the lower-case letter.
+func escapeModule(path string) string {
+	var b strings.Builder
+	for _, r := range path {
+		if r >= 'A' && r <= 'Z' {
+			b.WriteByte('!')
+			b.WriteRune(r + ('a' - 'A'))
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}

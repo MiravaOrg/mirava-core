@@ -46,6 +46,7 @@ type (
 	SpeedResult     = core.SpeedResult
 	PackageResult   = core.PackageResult
 	DownloadResult  = core.DownloadResult
+	VerifyResult    = core.VerifyResult
 	MirrorType      = core.MirrorType
 	RequestError    = core.RequestError
 	StatusError     = core.StatusError
@@ -70,7 +71,7 @@ type ComposerDetail = composer.Detail
 
 // Version is the latest tagged release of mirava-core. Consumers display it
 // (e.g. a CLI version banner); keep in sync with the git tag.
-const Version = "0.4.6"
+const Version = "0.5.0"
 
 // Mirror type constants.
 const (

@@ -20,6 +20,7 @@ const (
 	TypeGo       MirrorType = "go"       // Go module proxy / sumdb mirrors
 	TypeCargo    MirrorType = "cargo"    // crates.io sparse index mirrors
 	TypePypi     MirrorType = "pypi"     // PEP 503 simple index mirrors
+	TypeMaven    MirrorType = "maven"    // Maven 2 release JARs
 	TypeNuget    MirrorType = "nuget"    // NuGet V3 feeds (unimplemented)
 	TypeDocker   MirrorType = "docker"   // OCI / Docker registry mirrors
 	TypeComposer MirrorType = "composer" // Composer / Packagist mirrors
@@ -28,14 +29,14 @@ const (
 // Implemented reports whether the mirror type has a backend in this module.
 func (t MirrorType) Implemented() bool {
 	switch t {
-	case TypeApt, TypePacman, TypeNpm, TypeGo, TypeCargo, TypePypi, TypeDocker, TypeComposer:
+	case TypeApt, TypePacman, TypeNpm, TypeGo, TypeCargo, TypePypi, TypeDocker, TypeComposer, TypeMaven:
 		return true
 	}
 	return false
 }
 
 // Prober is the uniform contract every backend implements. One interface,
-// four probes, ecosystem-specific details carried in Options payloads.
+// five probes, ecosystem-specific details carried in Options payloads.
 type Prober interface {
 	// Status checks that the mirror is reachable and behaves like the
 	// expected ecosystem.

@@ -72,7 +72,7 @@ func main() {
 
 ## The Prober interface
 
-Every backend implements the same four probes. Results share a common
+Every backend implements the same five probes. Results share a common
 envelope (`type`, `mirror`, `checked_at`, `latency`, `ok`) with
 ecosystem-specific detail payloads. A missing package is a **result**
 (`Found == false`), not an error.
@@ -82,6 +82,7 @@ ecosystem-specific detail payloads. A missing package is a **result**
 | `Status` | Mirror is reachable and behaves like the expected ecosystem. |
 | `Speed` | Download throughput (`SpeedOptions.Duration` bounds the sample; `OnProgress` streams updates). |
 | `Package` | Whether a package exists, with version + ecosystem detail. |
+| `Verify` | Compare the download with the published digest when available. |
 | `Resolve` | Direct download URL (issues any intermediate requests itself), plus size, SHA256 and required headers. |
 
 Ecosystem-specific query options ride in `PackageQuery.Options`, e.g.
@@ -98,11 +99,32 @@ Ecosystem-specific query options ride in `PackageQuery.Options`, e.g.
 | `cargo` | crates.io sparse index | `internal/cargo` |
 | `pypi` | PEP 503 simple indexes | `internal/pypi` |
 | `docker` | OCI / Docker registries | `internal/docker` |
+| `maven` | Maven 2 release JARs | `internal/maven` |
 | `composer` | Composer / Packagist | `internal/composer` |
 | `yum`, `dnf`, `nuget` | — | not implemented yet |
 
 `m.Apt`, `m.AptDebian` and `m.AptUbuntu` are distro-hinted variants of the
 apt backend.
+
+### Maven
+
+Use a full repository root, e.g. `https://repo.maven.apache.org/maven2/`.
+Query with `PackageQuery{Name: "org.apache.commons:commons-lang3", Version: "3.14.0"}`.
+An empty version selects the listed metadata release. Exact versions skip metadata.
+Only primary release JARs are supported; no snapshots, classifiers or version ranges.
+Status tests commons-lang3 metadata, so a restricted repository without that
+artifact may fail the probe. Speed defaults to commons-lang3 3.14.0 (10 seconds
+or EOF, 32 KiB minimum). Package checks the ZIP prefix using a short ranged GET.
+Missing files return Found=false. Resolve returns ErrNotFound for a missing JAR.
+Verify checks consistency with a mirror-provided checksum (strong headers first, then
+strong sidecars, then SHA-1 as a compatibility fallback); this is not proof of publisher identity. No digest means skipped.
+
+Maven accepts HTTP(S) roots without credentials, query or fragment. Use HTTPS
+and trusted, preconfigured mirrors. Maven limits redirects to the original
+origin, omits the cookie jar and caps client timeouts at 60s. Custom transports
+and redirect hooks must be trusted. Private mirrors remain supported. Enforce
+an outbound network policy and approved destinations before exposing this to
+untrusted clients. Never treat a checksum supplied by a mirror as a signature.
 
 ## DNS provider probing
 
@@ -166,7 +188,7 @@ go test -tags=integration ./...
 
 ## Adding a backend
 
-1. Create `internal/<eco>` implementing the four `core.Prober` methods.
+1. Create `internal/<eco>` implementing the five `core.Prober` methods.
 2. Add `QueryOptions` / `Detail` types in your package.
 3. Wire it into `Mirava` and `Prober()` in `mirava.go`.
 4. Add `httptest` fixtures under `internal/backends_test`.

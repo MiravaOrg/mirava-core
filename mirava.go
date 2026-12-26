@@ -27,6 +27,7 @@ import (
 	"github.com/MiravaOrg/mirava-core/internal/core"
 	"github.com/MiravaOrg/mirava-core/internal/docker"
 	"github.com/MiravaOrg/mirava-core/internal/gomod"
+	"github.com/MiravaOrg/mirava-core/internal/maven"
 	"github.com/MiravaOrg/mirava-core/internal/npm"
 	"github.com/MiravaOrg/mirava-core/internal/pacman"
 	"github.com/MiravaOrg/mirava-core/internal/pypi"
@@ -83,6 +84,7 @@ const (
 	TypeGo       = core.TypeGo
 	TypeCargo    = core.TypeCargo
 	TypePypi     = core.TypePypi
+	TypeMaven    = core.TypeMaven
 	TypeNuget    = core.TypeNuget
 	TypeDocker   = core.TypeDocker
 	TypeComposer = core.TypeComposer
@@ -133,6 +135,7 @@ type Mirava struct {
 	Pacman    *pacman.Service
 	Go        *gomod.Service
 	Cargo     *cargo.Service
+	Maven     *maven.Service
 	Composer  *composer.Service
 }
 
@@ -156,6 +159,7 @@ func New(opts ...func(*options)) *Mirava {
 		Pacman:       pacman.New(cfg),
 		Go:           gomod.New(cfg),
 		Cargo:        cargo.New(cfg),
+		Maven:        maven.New(cfg),
 		Composer:     composer.New(cfg),
 	}
 }
@@ -178,6 +182,8 @@ func (m *Mirava) Prober(t MirrorType) (Prober, error) {
 		return m.Go, nil
 	case TypeCargo:
 		return m.Cargo, nil
+	case TypeMaven:
+		return m.Maven, nil
 	case TypeComposer:
 		return m.Composer, nil
 	default:

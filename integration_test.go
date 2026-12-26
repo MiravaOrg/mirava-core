@@ -134,3 +134,18 @@ func TestIntegrationSpeed(t *testing.T) {
 	}
 	t.Logf("apt speed: %.2f MB/s (%s)", res.SpeedMBps, res.Rating)
 }
+
+func TestIntegrationMaven(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	const base = "https://repo.maven.apache.org/maven2/"
+	s := liveClient().Maven
+	if st, err := s.Status(ctx, base); err != nil || !st.OK {
+		t.Fatalf("Maven status: %+v %v", st, err)
+	}
+	q := mirava.PackageQuery{Name: "org.apache.commons:commons-lang3", Version: "3.14.0"}
+	v, err := s.Verify(ctx, base, q)
+	if err != nil || !v.Verified {
+		t.Fatalf("Maven verify: %+v %v", v, err)
+	}
+}

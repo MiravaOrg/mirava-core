@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/ulikunitz/xz"
 	version "github.com/knqyf263/go-deb-version"
+	"github.com/ulikunitz/xz"
 )
 
 // debVersionGreater compares Debian versions using go-deb-version, falling

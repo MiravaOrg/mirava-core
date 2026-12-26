@@ -244,6 +244,12 @@ func (s *Service) Package(ctx context.Context, mirror string, q core.PackageQuer
 		}
 	}
 	if len(versions) == 0 {
+		// A 200 with no distribution anchors is not a PEP 503 project
+		// page. SPA catch-all fronts answer every path with HTML, which
+		// used to be reported as Found with version "unknown".
+		if !strings.Contains(string(body), "<a ") {
+			return res, nil // Found == false.
+		}
 		res.Found = true // project exists, no parseable versions
 		res.Version = "unknown"
 		res.FoundPath = u

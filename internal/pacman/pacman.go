@@ -88,8 +88,15 @@ func (s *Service) Status(ctx context.Context, mirror string) (core.StatusResult,
 			}
 			continue
 		}
-		_, _ = httpx.ReadAll(resp)
-		if resp.StatusCode == http.StatusOK || (resp.StatusCode >= 300 && resp.StatusCode < 400) {
+		body, berr := httpx.ReadAll(resp)
+		if berr != nil {
+			continue
+		}
+		// A 200 alone is not enough: SPA catch-all fronts answer every
+		// path with an HTML landing page. Accept the probe only when the
+		// body looks like an Arch repo directory or a compressed repo db.
+		okCode := resp.StatusCode == http.StatusOK || (resp.StatusCode >= 300 && resp.StatusCode < 400)
+		if okCode && looksLikePacmanIndex(body) {
 			res.OK = true
 			res.WorkingPath = u
 			res.StatusCode = resp.StatusCode
@@ -100,6 +107,17 @@ func (s *Service) Status(ctx context.Context, mirror string) (core.StatusResult,
 	}
 	res.Message = "Mirror not responding or not a valid pacman mirror"
 	return res, &core.RequestError{URL: mirror, Err: core.ErrInvalidMirror}
+}
+
+// looksLikePacmanIndex reports whether b is an Arch repo listing or db,
+// not an HTML catch-all page. Directory indexes name .db / .pkg.tar files;
+// a raw db starts with gzip magic.
+func looksLikePacmanIndex(b []byte) bool {
+	if len(b) >= 2 && b[0] == 0x1f && b[1] == 0x8b {
+		return true
+	}
+	s := strings.ToLower(string(b))
+	return strings.Contains(s, ".db") || strings.Contains(s, ".pkg.tar")
 }
 
 // Speed measures throughput by downloading the extra repo database.

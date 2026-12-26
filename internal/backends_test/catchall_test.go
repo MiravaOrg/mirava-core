@@ -12,6 +12,7 @@ import (
 	"github.com/MiravaOrg/mirava-core/internal/core"
 	"github.com/MiravaOrg/mirava-core/internal/gomod"
 	"github.com/MiravaOrg/mirava-core/internal/npm"
+	"github.com/MiravaOrg/mirava-core/internal/pacman"
 	"github.com/MiravaOrg/mirava-core/internal/pypi"
 )
 
@@ -42,5 +43,16 @@ func TestStatusRejectsHTMLCatchAll(t *testing.T) {
 	}
 	if res, err := composer.New(cfg).Status(ctx, spa.URL); err == nil && res.OK {
 		t.Errorf("composer Status accepted HTML page: %+v", res)
+	}
+	if res, err := pacman.New(cfg).Status(ctx, spa.URL); err == nil && res.OK {
+		t.Errorf("pacman Status accepted HTML page: %+v", res)
+	}
+
+	// Package probes must not treat the same HTML 200 as a found package.
+	if res, err := pypi.New(cfg).Package(ctx, spa.URL, core.PackageQuery{Name: "mirava-does-not-exist-xyz"}); err == nil && res.Found {
+		t.Errorf("pypi Package accepted HTML page as found: %+v", res)
+	}
+	if res, err := gomod.New(cfg).Package(ctx, spa.URL, core.PackageQuery{Name: "example.com/mirava/does-not-exist"}); err == nil && res.Found {
+		t.Errorf("gomod Package accepted HTML page as found: %+v", res)
 	}
 }

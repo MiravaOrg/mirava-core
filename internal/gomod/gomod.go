@@ -137,7 +137,7 @@ func (s *Service) Speed(ctx context.Context, mirror string, o core.SpeedOptions)
 		if resp.StatusCode != http.StatusOK {
 			return res, &core.StatusError{URL: listURL, StatusCode: resp.StatusCode}
 		}
-		versions := nonEmptyLines(string(body))
+		versions := moduleVersions(string(body))
 		if len(versions) == 0 {
 			return res, &core.RequestError{URL: listURL, Err: core.ErrNotFound}
 		}
@@ -209,8 +209,14 @@ func (s *Service) Package(ctx context.Context, mirror string, q core.PackageQuer
 	if resp.StatusCode != http.StatusOK {
 		return res, &core.StatusError{URL: listURL, StatusCode: resp.StatusCode}
 	}
+	// @v/list is plain text, one version per line. SPA catch-all fronts
+	// answer 200 with HTML; treating those lines as versions reported
+	// missing modules as found.
+	if looksLikeHTML(body) {
+		return res, nil // Found == false.
+	}
 
-	versions := nonEmptyLines(string(body))
+	versions := moduleVersions(string(body))
 	if len(versions) == 0 {
 		return res, nil
 	}
@@ -306,6 +312,30 @@ func nonEmptyLines(s string) []string {
 		}
 	}
 	return out
+}
+
+// moduleVersions keeps GOPROXY @v/list lines that look like module versions
+// and drops HTML or other non-version text.
+func moduleVersions(s string) []string {
+	var out []string
+	for _, l := range nonEmptyLines(s) {
+		if looksLikeModuleVersion(l) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func looksLikeModuleVersion(s string) bool {
+	if s == "" || strings.ContainsAny(s, "<> \t") {
+		return false
+	}
+	// Accept v1.2.3, 1.2.3, and pseudo-versions; reject markup leftovers.
+	i := 0
+	if s[0] == 'v' || s[0] == 'V' {
+		i = 1
+	}
+	return i < len(s) && s[i] >= '0' && s[i] <= '9'
 }
 
 // DefaultSumDB is the checksum database Verify asks for the published hash.

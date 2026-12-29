@@ -21,7 +21,7 @@ const (
 	TypeCargo    MirrorType = "cargo"    // crates.io sparse index mirrors
 	TypePypi     MirrorType = "pypi"     // PEP 503 simple index mirrors
 	TypeMaven    MirrorType = "maven"    // Maven 2 release JARs
-	TypeNuget    MirrorType = "nuget"    // NuGet V3 feeds (unimplemented)
+	TypeNuget    MirrorType = "nuget"    // NuGet V3 feeds
 	TypeDocker   MirrorType = "docker"   // OCI / Docker registry mirrors
 	TypeComposer MirrorType = "composer" // Composer / Packagist mirrors
 )
@@ -29,7 +29,7 @@ const (
 // Implemented reports whether the mirror type has a backend in this module.
 func (t MirrorType) Implemented() bool {
 	switch t {
-	case TypeApt, TypePacman, TypeNpm, TypeGo, TypeCargo, TypePypi, TypeDocker, TypeComposer, TypeMaven:
+	case TypeApt, TypePacman, TypeNpm, TypeGo, TypeCargo, TypePypi, TypeDocker, TypeComposer, TypeMaven, TypeNuget:
 		return true
 	}
 	return false

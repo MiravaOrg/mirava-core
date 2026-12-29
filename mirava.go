@@ -29,6 +29,7 @@ import (
 	"github.com/MiravaOrg/mirava-core/internal/gomod"
 	"github.com/MiravaOrg/mirava-core/internal/maven"
 	"github.com/MiravaOrg/mirava-core/internal/npm"
+	"github.com/MiravaOrg/mirava-core/internal/nuget"
 	"github.com/MiravaOrg/mirava-core/internal/pacman"
 	"github.com/MiravaOrg/mirava-core/internal/pypi"
 )
@@ -136,6 +137,7 @@ type Mirava struct {
 	Go        *gomod.Service
 	Cargo     *cargo.Service
 	Maven     *maven.Service
+	NuGet     *nuget.Service
 	Composer  *composer.Service
 }
 
@@ -160,6 +162,7 @@ func New(opts ...func(*options)) *Mirava {
 		Go:           gomod.New(cfg),
 		Cargo:        cargo.New(cfg),
 		Maven:        maven.New(cfg),
+		NuGet:        nuget.New(cfg),
 		Composer:     composer.New(cfg),
 	}
 }
@@ -184,6 +187,8 @@ func (m *Mirava) Prober(t MirrorType) (Prober, error) {
 		return m.Cargo, nil
 	case TypeMaven:
 		return m.Maven, nil
+	case TypeNuget:
+		return m.NuGet, nil
 	case TypeComposer:
 		return m.Composer, nil
 	default:

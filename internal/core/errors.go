@@ -25,7 +25,7 @@ var (
 	// at all (DNS failure, connection refused, network down).
 	ErrUnreachable = errors.New("unreachable")
 	// ErrNotImplemented is returned for mirror types that have no backend
-	// yet (yum, dnf, nuget) or options the backend does not support.
+	// yet (yum, dnf) or options the backend does not support.
 	ErrNotImplemented = errors.New("not implemented")
 )
 

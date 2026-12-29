@@ -135,6 +135,26 @@ func TestIntegrationSpeed(t *testing.T) {
 	t.Logf("apt speed: %.2f MB/s (%s)", res.SpeedMBps, res.Rating)
 }
 
+func TestIntegrationNuGet(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	const feed = "https://api.nuget.org/v3/index.json"
+	s := liveClient().NuGet
+	if st, err := s.Status(ctx, feed); err != nil || !st.OK {
+		t.Fatalf("NuGet status: %+v %v", st, err)
+	}
+	q := mirava.PackageQuery{Name: "Newtonsoft.Json", Version: "13.0.3"}
+	dl, err := s.Resolve(ctx, feed, q)
+	if err != nil || !dl.OK || !strings.HasSuffix(dl.URL, "/newtonsoft.json.13.0.3.nupkg") {
+		t.Fatalf("NuGet resolve: %+v %v", dl, err)
+	}
+	v, err := s.Verify(ctx, feed, q)
+	if err != nil || v.Mismatch || (dl.Digest != "" && !v.Verified) {
+		t.Fatalf("NuGet verify: %+v %v", v, err)
+	}
+	t.Logf("NuGet verified=%v message=%q", v.Verified, v.Message)
+}
+
 func TestIntegrationMaven(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()

@@ -13,6 +13,7 @@ import (
 	"github.com/MiravaOrg/mirava-core/internal/gomod"
 	"github.com/MiravaOrg/mirava-core/internal/maven"
 	"github.com/MiravaOrg/mirava-core/internal/npm"
+	"github.com/MiravaOrg/mirava-core/internal/nuget"
 	"github.com/MiravaOrg/mirava-core/internal/pacman"
 	"github.com/MiravaOrg/mirava-core/internal/pypi"
 )
@@ -35,6 +36,9 @@ func TestStatusRejectsHTMLCatchAll(t *testing.T) {
 	}
 	if res, err := maven.New(cfg).Status(ctx, spa.URL); err == nil || res.OK {
 		t.Errorf("maven Status accepted HTML page: %+v", res)
+	}
+	if res, err := nuget.New(cfg).Status(ctx, spa.URL); err == nil || res.OK {
+		t.Errorf("nuget Status accepted HTML page: %+v", res)
 	}
 	if res, err := npm.New(cfg).Status(ctx, spa.URL); err == nil && res.OK {
 		t.Errorf("npm Status accepted HTML page: %+v", res)

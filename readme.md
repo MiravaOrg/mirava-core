@@ -100,11 +100,34 @@ Ecosystem-specific query options ride in `PackageQuery.Options`, e.g.
 | `pypi` | PEP 503 simple indexes | `internal/pypi` |
 | `docker` | OCI / Docker registries | `internal/docker` |
 | `maven` | Maven 2 release JARs | `internal/maven` |
+| `nuget` | NuGet V3 service indexes | `internal/nuget` |
 | `composer` | Composer / Packagist | `internal/composer` |
-| `yum`, `dnf`, `nuget` | — | not implemented yet |
+| `yum`, `dnf` | — | not implemented yet |
 
 `m.Apt`, `m.AptDebian` and `m.AptUbuntu` are distro-hinted variants of the
 apt backend.
+
+### NuGet
+
+Pass the full service index URL of a trusted feed, for example
+`https://api.nuget.org/v3/index.json`. Use `m.NuGet` or `m.Prober(mirava.TypeNuget)`.
+
+```go
+q := mirava.PackageQuery{Name: "Newtonsoft.Json", Version: "13.0.3"}
+dl, err := m.NuGet.Resolve(ctx, "https://api.nuget.org/v3/index.json", q)
+```
+
+Status requires a V3 index with a same-origin `PackageBaseAddress/3.0.0`.
+Use HTTPS. Cross-origin resources and redirects, URL credentials, queries
+and fragments are unsupported. Configure trusted transports and feeds.
+Package and Resolve check the version list and the ZIP prefix of the nupkg.
+Omitting Version selects the highest stable version, potentially unlisted.
+Use an exact version for prereleases. Version ranges are unsupported.
+Speed defaults to Newtonsoft.Json 13.0.3. TestFile is relative to the
+discovered flat container. Verify uses the archive response headers
+`X-Ms-Meta-Sha512` (base64) or `X-Checksum-Sha512` / `X-Checksum-Sha256` (hex).
+Verification checks consistency with the mirror and skips files without
+a digest or over the size limit. It does not authenticate the publisher.
 
 ### Maven
 
